@@ -824,6 +824,18 @@ data class GroceryTripCreateRequest(
     @SerialName("store_id") val storeId: Int? = null
 )
 
+/** Full replace of the editable fields: label and storeId must be sent
+ * even when null so "no label" / "any store" can be set. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class GroceryTripUpdateRequest(
+    val date: String,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val label: String?,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    @SerialName("store_id") val storeId: Int?
+)
+
 /** Mirrors GroceryListEntryOut. itemId is null exactly when
  * isPlaceholder is true - see design discussion, the hot dog buns
  * example: knowing you need something before you've found/scanned the

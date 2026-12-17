@@ -620,7 +620,8 @@ fun MealDetailScreen(
                             onBack = onBack,
                             onOpenSaveMealDialog = { viewModel.openSaveMealDialog() },
                             onLogClick = { log -> viewModel.openLogDetail(log) },
-                            onLogDelete = { logId -> viewModel.deleteLog(logId) }
+                            onLogDelete = { logId -> viewModel.deleteLog(logId) },
+                            onDeleteAll = { viewModel.deleteAllLogs() }
                         )
                     }
                 }
@@ -762,6 +763,21 @@ fun MealDetailScreen(
         }
     }
 
+    ItemLogDialogs(state = state, viewModel = viewModel)
+    }
+}
+
+/** The item quantity/serving page plus its serving and item-edit dialogs,
+ * driven by the MealDetailViewModel's item state. By default confirming
+ * logs the item to the meal; pass onConfirmOverride and confirmLabel to
+ * reuse it where there's no meal (the button then just runs the override). */
+@Composable
+fun ItemLogDialogs(
+    state: MealDetailUiState,
+    viewModel: MealDetailViewModel,
+    confirmLabel: String? = null,
+    onConfirmOverride: (() -> Unit)? = null
+) {
     val itemToLog = state.itemToLog
     if (itemToLog != null) {
         ItemLogPageDialog(
@@ -778,7 +794,8 @@ fun MealDetailScreen(
             onQuantityChange = { viewModel.updateLogQuantityInput(it) },
             onServingChange = { viewModel.updateLogServingSize(it) },
             onCreateNewServing = { viewModel.openCreateServingDialog() },
-            onConfirm = { viewModel.confirmLogItemQuantity() },
+            onConfirm = { onConfirmOverride?.invoke() ?: viewModel.confirmLogItemQuantity() },
+            confirmLabel = confirmLabel,
             onDelete = {
                 state.editingLogId?.let { viewModel.deleteLog(it) }
                 viewModel.dismissItemQuantityPicker()
@@ -858,7 +875,6 @@ fun MealDetailScreen(
             )
         }
     }
-    }
 }
 
 /** The full default-state header + kcal/macro card + logged-items card
@@ -870,7 +886,8 @@ private fun DefaultMealContent(
     onBack: () -> Unit,
     onOpenSaveMealDialog: () -> Unit,
     onLogClick: (Log) -> Unit,
-    onLogDelete: (Int) -> Unit
+    onLogDelete: (Int) -> Unit,
+    onDeleteAll: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -879,10 +896,16 @@ private fun DefaultMealContent(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+            }
+            if (state.logs.isNotEmpty()) {
+                IconButton(onClick = onDeleteAll) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Delete all items in this meal")
+                }
             }
         }
 
@@ -2086,7 +2109,8 @@ private fun ItemLogPageDialog(
     onDismiss: () -> Unit,
     onImageUpdated: (Item) -> Unit,
     onEditClick: () -> Unit,
-    onEditServingClick: (Int) -> Unit
+    onEditServingClick: (Int) -> Unit,
+    confirmLabel: String? = null
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -2431,6 +2455,7 @@ private fun ItemLogPageDialog(
                 Button(onClick = onConfirm, enabled = !isLogging, modifier = Modifier.fillMaxWidth()) {
                     Text(
                         when {
+                            confirmLabel != null && !isLogging -> confirmLabel
                             isLogging && isEditing -> "Saving..."
                             isLogging -> "Adding..."
                             isEditing -> "Save changes"

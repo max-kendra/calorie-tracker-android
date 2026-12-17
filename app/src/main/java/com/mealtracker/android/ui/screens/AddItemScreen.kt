@@ -122,7 +122,10 @@ fun AddItemScreen(
     // own quantity picker (see MealDetailScreen's onOpenItemDetail
     // wiring) -- same "view and adjust" behavior, just a different
     // picker depending on context.
-    onUseCreatedItem: ((com.mealtracker.android.network.models.Item) -> Unit)? = null
+    onUseCreatedItem: ((com.mealtracker.android.network.models.Item) -> Unit)? = null,
+    // When non-null, the SAVED screen also offers a "View item" action
+    // that calls this without leaving the screen.
+    onViewCreatedItem: ((com.mealtracker.android.network.models.Item) -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -475,6 +478,12 @@ fun AddItemScreen(
                     }
                     onDone()
                 },
+                onViewItem = if (onViewCreatedItem != null) {
+                    {
+                        val item = state.createdItem
+                        if (item != null) onViewCreatedItem(item)
+                    }
+                } else null,
                 onDone = onDone
             )
         }
@@ -1263,6 +1272,7 @@ private fun SavedContent(
     promptText: String,
     secondaryActionLabel: String,
     onAddItem: () -> Unit,
+    onViewItem: (() -> Unit)? = null,
     onDone: () -> Unit
 ) {
     Column(
@@ -1295,6 +1305,9 @@ private fun SavedContent(
         androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(8.dp))
         TextButton(onClick = onAddItem, enabled = !isLoggingToMeal) {
             Text(if (isLoggingToMeal) "Adding..." else secondaryActionLabel)
+        }
+        if (onViewItem != null) {
+            TextButton(onClick = onViewItem) { Text("View item") }
         }
     }
 }

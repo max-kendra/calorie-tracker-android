@@ -9,6 +9,7 @@ import com.mealtracker.android.network.models.GroceryStore
 import com.mealtracker.android.network.models.GroceryStoreCreateRequest
 import com.mealtracker.android.network.models.GroceryTrip
 import com.mealtracker.android.network.models.GroceryTripCreateRequest
+import com.mealtracker.android.network.models.GroceryTripUpdateRequest
 import com.mealtracker.android.network.models.Item
 import com.mealtracker.android.network.models.MoveEntryToTripRequest
 import com.mealtracker.android.network.models.ResolveEntryRequest
@@ -51,6 +52,8 @@ data class GroceryListUiState(
     /** Set after creating a trip so the UI can scroll to its page. */
     val newlyCreatedTripId: Int? = null,
     val showNewTripSheet: Boolean = false,
+    /** Non-null while the trip sheet is editing that trip instead of creating one. */
+    val editingTripId: Int? = null,
     val newTripDate: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
     val newTripLabel: String = "",
     val newTripStoreId: Int? = null,
@@ -157,6 +160,22 @@ class GroceryListViewModel : ViewModel() {
                 _uiState.value = _uiState.value.copy(moveError = message)
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(moveError = e.message ?: "Couldn't move this item")
+            }
+        }
+    }
+
+    /** Taking an item out of a trip puts it back on the unplanned list;
+     * only completing a trip (or deleting from the unplanned list)
+     * removes entries for good. */
+    fun returnEntryToList(entryId: Int) {
+        viewModelScope.launch {
+            try {
+                val updated = ApiClient.service.moveGroceryEntryToTrip(entryId, MoveEntryToTripRequest(tripId = null))
+                _uiState.value = _uiState.value.copy(
+                    entries = _uiState.value.entries.map { if (it.id == entryId) updated else it }
+                )
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(actionError = e.message ?: "Couldn't return this item to the list")
             }
         }
     }
@@ -331,9 +350,21 @@ class GroceryListViewModel : ViewModel() {
 
     // --- Trips ---
 
+    fun openEditTripSheet(trip: GroceryTrip) {
+        _uiState.value = _uiState.value.copy(
+            showNewTripSheet = true,
+            editingTripId = trip.id,
+            newTripDate = trip.date,
+            newTripLabel = trip.label.orEmpty(),
+            newTripStoreId = trip.storeId,
+            newTripError = null
+        )
+    }
+
     fun openNewTripSheet() {
         _uiState.value = _uiState.value.copy(
             showNewTripSheet = true,
+            editingTripId = null,
             newTripDate = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
             newTripLabel = "",
             newTripStoreId = null,
@@ -342,7 +373,7 @@ class GroceryListViewModel : ViewModel() {
     }
 
     fun dismissNewTripSheet() {
-        _uiState.value = _uiState.value.copy(showNewTripSheet = false, newTripError = null)
+        _uiState.value = _uiState.value.copy(showNewTripSheet = false, editingTripId = null, newTripError = null)
     }
 
     fun updateNewTripDate(value: String) {
@@ -357,9 +388,41 @@ class GroceryListViewModel : ViewModel() {
         _uiState.value = _uiState.value.copy(newTripStoreId = storeId)
     }
 
-    fun createTrip() {
+    fun saveTrip() {
         val state = _uiState.value
         if (state.newTripDate.isBlank()) return
+        val editingId = state.editingTripId
+        if (editingId != null) {
+            viewModelScope.launch {
+                _uiState.value = state.copy(isCreatingTrip = true, newTripError = null)
+                try {
+                    val updated = ApiClient.service.updateGroceryTrip(
+                        editingId,
+                        GroceryTripUpdateRequest(
+                            date = state.newTripDate.trim(),
+                            label = state.newTripLabel.trim().ifBlank { null },
+                            storeId = state.newTripStoreId
+                        )
+                    )
+                    _uiState.value = _uiState.value.copy(
+                        trips = _uiState.value.trips.map { if (it.id == editingId) updated else it },
+                        showNewTripSheet = false,
+                        editingTripId = null,
+                        isCreatingTrip = false
+                    )
+                } catch (e: HttpException) {
+                    val message = if (e.code() == 409) {
+                        "Some items in this trip aren't carried by that store"
+                    } else {
+                        e.message() ?: "Couldn't save the trip"
+                    }
+                    _uiState.value = _uiState.value.copy(isCreatingTrip = false, newTripError = message)
+                } catch (e: Exception) {
+                    _uiState.value = _uiState.value.copy(isCreatingTrip = false, newTripError = e.message ?: "Couldn't save the trip")
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             _uiState.value = state.copy(isCreatingTrip = true, newTripError = null)
             try {

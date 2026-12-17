@@ -15,6 +15,7 @@ import com.mealtracker.android.network.models.GroceryListEntry
 import com.mealtracker.android.network.models.GroceryListEntryCreateRequest
 import com.mealtracker.android.network.models.GroceryTrip
 import com.mealtracker.android.network.models.GroceryTripCreateRequest
+import com.mealtracker.android.network.models.GroceryTripUpdateRequest
 import com.mealtracker.android.network.models.MoveEntryToTripRequest
 import com.mealtracker.android.network.models.ResolveEntryRequest
 import com.mealtracker.android.network.models.UpdateEntryQuantityRequest
@@ -274,6 +275,9 @@ interface ApiService {
 
     @POST("grocery-lists/trips")
     suspend fun createGroceryTrip(@Body request: GroceryTripCreateRequest): GroceryTrip
+
+    @PATCH("grocery-lists/trips/{tripId}")
+    suspend fun updateGroceryTrip(@Path("tripId") tripId: Int, @Body request: GroceryTripUpdateRequest): GroceryTrip
 
     @DELETE("grocery-lists/trips/{tripId}")
     suspend fun deleteGroceryTrip(@Path("tripId") tripId: Int)

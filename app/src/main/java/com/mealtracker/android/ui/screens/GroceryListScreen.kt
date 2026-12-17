@@ -58,9 +58,13 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.BottomSheetScaffold
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.rememberBottomSheetScaffoldState
@@ -71,7 +75,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import com.mealtracker.android.network.models.GroceryListEntry
 import com.mealtracker.android.network.models.GroceryTrip
@@ -304,6 +310,7 @@ private fun GroceryListContent(state: GroceryListUiState, viewModel: GroceryList
                             entries = state.entries.filter { it.tripId == trip.id },
                             viewModel = viewModel,
                             onComplete = { completingTrip = trip },
+                            onEdit = { viewModel.openEditTripSheet(trip) },
                             onQuantityClick = { quantityEntry = it }
                         )
                         else -> Box(modifier = Modifier.fillMaxSize())
@@ -382,6 +389,7 @@ private fun TripPage(
     entries: List<GroceryListEntry>,
     viewModel: GroceryListViewModel,
     onComplete: () -> Unit,
+    onEdit: () -> Unit,
     onQuantityClick: (GroceryListEntry) -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -394,7 +402,17 @@ private fun TripPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(tripTitle(trip), style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tripTitle(trip), style = MaterialTheme.typography.titleMedium)
+                        IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "Edit trip",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Text(
                         "${if (trip.label != null) "${tripDateLabel(trip.date)} \u00b7 " else ""}" +
                             "${trip.store?.name ?: "Any store"} \u00b7 ${entries.size} ${if (entries.size == 1) "item" else "items"}",
@@ -438,7 +456,8 @@ private fun TripPage(
             GroceryEntryRow(
                 entry = entry,
                 onClick = { viewModel.openMoveSheet(entry.id) },
-                onDelete = { viewModel.deleteEntry(entry.id) },
+                onDelete = { viewModel.returnEntryToList(entry.id) },
+                deleteLabel = "Return to list",
                 onResolveClick = { viewModel.openResolveSearch(entry.id) },
                 onQuantityClick = { onQuantityClick(entry) }
             )
@@ -452,6 +471,7 @@ private fun GroceryEntryRow(
     entry: GroceryListEntry,
     onClick: () -> Unit,
     onDelete: () -> Unit,
+    deleteLabel: String = "Remove",
     onResolveClick: () -> Unit,
     onQuantityClick: () -> Unit
 ) {
@@ -473,7 +493,7 @@ private fun GroceryEntryRow(
                 )
             }
             IconButton(onClick = onDelete) {
-                Icon(Icons.Filled.Close, contentDescription = "Remove")
+                Icon(Icons.Filled.Close, contentDescription = deleteLabel)
             }
         }
         if (entry.isPlaceholder) {
@@ -591,6 +611,9 @@ private fun AddItemFlowOverlay(
     onClose: () -> Unit
 ) {
     val addItemViewModel: AddItemViewModel = viewModel(key = "grocery_add_item")
+    val itemViewModel: MealDetailViewModel = viewModel(key = "grocery_item_view")
+    val itemState by itemViewModel.uiState.collectAsState()
+    LaunchedEffect(Unit) { itemViewModel.load(LocalDate.now(), "snack") }
 
     LaunchedEffect(request) {
         request.usdaQuery?.let { addItemViewModel.jumpToUsdaSearch(it) }
@@ -609,10 +632,18 @@ private fun AddItemFlowOverlay(
             savedScreenPromptText = "Want to add it to your grocery list?",
             savedScreenActionLabel = "Add to grocery list",
             onUseCreatedItem = onUseItem,
+            onViewCreatedItem = { itemViewModel.openItemQuantityPicker(it) },
             onBack = { finish() },
             onDone = { finish() }
         )
     }
+
+    ItemLogDialogs(
+        state = itemState,
+        viewModel = itemViewModel,
+        confirmLabel = "Done",
+        onConfirmOverride = { itemViewModel.dismissItemQuantityPicker() }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -652,18 +683,34 @@ private fun MoveEntrySheet(
 private fun NewTripSheet(state: GroceryListUiState, viewModel: GroceryListViewModel) {
     val sheetState = rememberModalBottomSheetState()
     var storeMenuExpanded by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    if (showDatePicker) {
+        TripDatePickerDialog(
+            initial = runCatching { LocalDate.parse(state.newTripDate) }.getOrDefault(LocalDate.now()),
+            onPick = { viewModel.updateNewTripDate(it.format(DateTimeFormatter.ISO_LOCAL_DATE)); showDatePicker = false },
+            onDismiss = { showDatePicker = false }
+        )
+    }
 
     ModalBottomSheet(onDismissRequest = { viewModel.dismissNewTripSheet() }, sheetState = sheetState) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text("New trip", style = MaterialTheme.typography.titleMedium)
+            Text(if (state.editingTripId != null) "Edit trip" else "New trip", style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(12.dp))
-            OutlinedTextField(
-                value = state.newTripDate,
-                onValueChange = { viewModel.updateNewTripDate(it) },
-                label = { Text("Date (YYYY-MM-DD)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
+                    .clickable { showDatePicker = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Text("Date", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    runCatching { LocalDate.parse(state.newTripDate).format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy")) }
+                        .getOrDefault(state.newTripDate),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
                 value = state.newTripLabel,
@@ -745,14 +792,39 @@ private fun NewTripSheet(state: GroceryListUiState, viewModel: GroceryListViewMo
             }
             Spacer(modifier = Modifier.height(12.dp))
             Button(
-                onClick = { viewModel.createTrip() },
+                onClick = { viewModel.saveTrip() },
                 enabled = !state.isCreatingTrip && state.newTripDate.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (state.isCreatingTrip) "Creating..." else "Create trip")
+                Text(if (state.isCreatingTrip) "Saving..." else if (state.editingTripId != null) "Save" else "Create trip")
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TripDatePickerDialog(initial: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
+    // The picker works in UTC millis; going through UTC keeps the chosen day intact.
+    val pickerState = rememberDatePickerState(
+        initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                enabled = pickerState.selectedDateMillis != null,
+                onClick = {
+                    pickerState.selectedDateMillis?.let {
+                        onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate())
+                    }
+                }
+            ) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    ) {
+        DatePicker(state = pickerState)
     }
 }
 

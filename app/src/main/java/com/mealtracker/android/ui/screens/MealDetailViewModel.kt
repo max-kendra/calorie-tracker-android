@@ -1928,6 +1928,23 @@ class MealDetailViewModel : ViewModel() {
         }
     }
 
+    /** Removes every log in this meal in one go. */
+    fun deleteAllLogs() {
+        val state = _uiState.value
+        val date = state.date ?: return
+        val ids = state.logs.map { it.id }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                ids.forEach { ApiClient.service.deleteLog(it) }
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(recipeDetailError = e.message ?: "Couldn't delete")
+            }
+            // Reload even after a partial failure so the list shows what's left.
+            load(date, state.mealType)
+        }
+    }
+
     fun openSaveMealDialog() {
         _uiState.value = _uiState.value.copy(showSaveMealDialog = true, mealNameInput = "")
     }
